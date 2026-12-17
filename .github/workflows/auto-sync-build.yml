@@ -1,0 +1,176 @@
+name: Auto Sync & Build Signed APK
+
+on:
+  schedule:
+    - cron: '0 8 * * *' # Revisa actualizaciones todos los días (08:00 UTC / 03:00 AM Perú)
+  workflow_dispatch:    # También permite compilar manualmente cuando quieras
+
+permissions:
+  contents: write
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  GRADLE_OPTS: >-
+    -Dorg.gradle.daemon=false
+    -Dorg.gradle.parallel=false
+    -Dorg.gradle.workers.max=1
+    -Dorg.gradle.jvmargs=-Xmx4g -XX:+HeapDumpOnOutOfMemoryError
+    -Dkotlin.daemon.jvm.options=-Xmx4g
+
+jobs:
+  sync:
+    name: Sync with upstream QuantumMPV
+    runs-on: ubuntu-24.04
+    outputs:
+      synced: ${{ steps.sync_step.outputs.synced }}
+    steps:
+      - name: Checkout fork
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+
+      - name: Fetch and merge upstream master
+        id: sync_step
+        shell: bash
+        run: |
+          set -euo pipefail
+          git remote add upstream https://github.com/SimplyFahimOfficial/QuantumMPV.git
+          git fetch upstream master
+
+          NEW_COMMITS=$(git rev-list --count HEAD..upstream/master)
+          echo "Commits nuevos en el original: $NEW_COMMITS"
+
+          if [ "$NEW_COMMITS" -gt 0 ]; then
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git merge --no-edit upstream/master
+            git push origin HEAD:master
+            echo "synced=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "synced=false" >> "$GITHUB_OUTPUT"
+          fi
+
+  build:
+    name: Build & Sign Standard APK
+    needs: sync
+    if: ${{ github.event_name == 'workflow_dispatch' || needs.sync.outputs.synced == 'true' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+
+    steps:
+      - name: Checkout updated master
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+
+      - name: Generate build metadata
+        shell: bash
+        run: |
+          set -euo pipefail
+          echo "SHORT_SHA=$(git rev-parse --short HEAD)" >> "$GITHUB_ENV"
+
+      - name: Fetch and verify pinned native artifacts
+        run: python3 tools/verify_native_artifacts.py --download
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: '17'
+          problem-matcher: true
+          cache: gradle
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@be39fa834029ff78f1a44aa3bb0819b8fc2bd8fd # v4.0.4
+
+      - name: Install Android build toolchain
+        run: |
+          yes | sdkmanager --licenses >/dev/null || true
+          sdkmanager --install "platforms;android-37.2" "build-tools;37.0.0" "cmake;3.22.1" "ndk;27.3.13750724"
+
+      - name: Make Gradle wrapper executable
+        run: chmod +x ./gradlew
+
+      - name: Validate Gradle wrapper
+        uses: gradle/actions/wrapper-validation@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
+
+      - name: Build standard release APKs
+        run: ./gradlew assembleStandardRelease --stacktrace --no-daemon --max-workers=1
+
+      - name: Verify APK native contents
+        run: |
+          set -euo pipefail
+          while IFS= read -r -d '' apk; do
+            python3 tools/verify_native_artifacts.py --apk "$apk"
+          done < <(find app/build/outputs/apk -type f -name '*.apk' -print0)
+
+      - name: Sign APKs for Android installation
+        env:
+          SIGNING_KEYSTORE_B64: ${{ secrets.SIGNING_KEYSTORE_B64 }}
+          SIGNING_STORE_PASS: ${{ secrets.SIGNING_STORE_PASS }}
+          SIGNING_KEY_ALIAS: ${{ secrets.SIGNING_KEY_ALIAS }}
+          SIGNING_KEY_PASS: ${{ secrets.SIGNING_KEY_PASS }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p signed-apks
+          KEYSTORE_PATH="/tmp/release.jks"
+
+          if [ -n "${SIGNING_KEYSTORE_B64:-}" ]; then
+            echo "$SIGNING_KEYSTORE_B64" | base64 -d > "$KEYSTORE_PATH"
+            STORE_PASS="$SIGNING_STORE_PASS"
+            KEY_ALIAS="$SIGNING_KEY_ALIAS"
+            KEY_PASS="$SIGNING_KEY_PASS"
+          else
+            STORE_PASS="quantummpv123"
+            KEY_ALIAS="quantummpv"
+            KEY_PASS="quantummpv123"
+            keytool -genkeypair -v \
+              -keystore "$KEYSTORE_PATH" \
+              -alias "$KEY_ALIAS" \
+              -keyalg RSA -keysize 2048 -validity 10000 \
+              -storepass "$STORE_PASS" \
+              -keypass "$KEY_PASS" \
+              -dname "CN=QuantumMPV Fork, O=Personal, C=PE"
+          fi
+
+          ZIPALIGN="$ANDROID_HOME/build-tools/37.0.0/zipalign"
+          APKSIGNER="$ANDROID_HOME/build-tools/37.0.0/apksigner"
+
+          for ARCH in arm64-v8a universal; do
+            UNSIGNED="app/build/outputs/apk/standard/release/app-standard-${ARCH}-release-unsigned.apk"
+            ALIGNED="signed-apks/${ARCH}-aligned.apk"
+            SIGNED="signed-apks/QuantumMPV-${ARCH}-signed.apk"
+
+            "$ZIPALIGN" -f -p 4 "$UNSIGNED" "$ALIGNED"
+            "$APKSIGNER" sign \
+              --ks "$KEYSTORE_PATH" \
+              --ks-pass "pass:$STORE_PASS" \
+              --ks-key-alias "$KEY_ALIAS" \
+              --key-pass "pass:$KEY_PASS" \
+              --out "$SIGNED" \
+              "$ALIGNED"
+            rm -f "$ALIGNED" "${SIGNED}.idsig"
+          done
+
+      - name: Upload signed arm64-v8a APK
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: QuantumMPV-arm64-v8a-signed-${{ env.SHORT_SHA }}
+          path: signed-apks/QuantumMPV-arm64-v8a-signed.apk
+          if-no-files-found: error
+          retention-days: 14
+          compression-level: 0
+
+      - name: Upload signed universal APK
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: QuantumMPV-universal-signed-${{ env.SHORT_SHA }}
+          path: signed-apks/QuantumMPV-universal-signed.apk
+          if-no-files-found: error
+          retention-days: 14
+          compression-level: 0
