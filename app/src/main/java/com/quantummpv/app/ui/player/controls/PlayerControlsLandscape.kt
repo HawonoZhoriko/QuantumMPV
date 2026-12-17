@@ -17,7 +17,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -91,11 +91,26 @@ fun TopLeftPlayerControlsLandscape(
 
         Column {
           val titleInteractionSource = remember { MutableInteractionSource() }
+          val rawTitle = mediaTitle.orEmpty()
+          val (mainTitle, episodeSubtitle) =
+            remember(rawTitle) {
+              val regex =
+                Regex(
+                  """^(.*)\s*[-–—]\s*(S\d{1,2}E\d{1,3}(?:\s*[-–—]\s*.*)?)$""",
+                  RegexOption.IGNORE_CASE,
+                )
+              val match = regex.find(rawTitle)
+              if (match != null && match.groupValues[1].isNotBlank()) {
+                match.groupValues[1].trim() to match.groupValues[2].trim()
+              } else {
+                rawTitle to null
+              }
+            }
 
           Box(
             modifier =
               Modifier
-                .height(45.dp)
+                .heightIn(min = 45.dp)
                 .clip(CircleShape)
                 .clickable(
                   interactionSource = titleInteractionSource,
@@ -132,17 +147,33 @@ fun TopLeftPlayerControlsLandscape(
                     .padding(
                       start = MaterialTheme.spacing.medium,
                       end = MaterialTheme.spacing.medium,
-                      top = MaterialTheme.spacing.small,
-                      bottom = MaterialTheme.spacing.small,
+                      top = if (episodeSubtitle != null) 6.dp else MaterialTheme.spacing.small,
+                      bottom = if (episodeSubtitle != null) 6.dp else MaterialTheme.spacing.small,
                     ),
               ) {
-                Text(
-                  mediaTitle ?: "",
-                  maxLines = 1,
-                  overflow = TextOverflow.Ellipsis,
-                  style = MaterialTheme.typography.bodyMedium,
-                  modifier = Modifier.weight(1f, fill = false).playerTitleMarquee(),
-                )
+                Column(
+                  modifier = Modifier.weight(1f, fill = false),
+                ) {
+                  Text(
+                    mainTitle,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    style = MaterialTheme.typography.bodyMedium,
+                    modifier = Modifier.playerTitleMarquee(),
+                  )
+                  if (episodeSubtitle != null) {
+                    Text(
+                      episodeSubtitle,
+                      maxLines = 1,
+                      overflow = TextOverflow.Ellipsis,
+                      style = MaterialTheme.typography.bodySmall,
+                      color =
+                        (if (hideBackground) controlColor else playerButtonContentColor())
+                          .copy(alpha = 0.78f),
+                      modifier = Modifier.playerTitleMarquee(),
+                    )
+                  }
+                }
                 viewModel.getPlaylistInfo()?.let { playlistInfo ->
                   Text(
                     " • $playlistInfo",
