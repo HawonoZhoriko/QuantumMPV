@@ -12,6 +12,7 @@ package com.quantummpv.app.ui.player.controls.components.sheets
 import android.content.res.Configuration
 import android.text.format.DateUtils
 import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
@@ -97,20 +98,29 @@ fun MoreSheet(
       modifier =
         Modifier
           .fillMaxWidth()
-          .padding(MaterialTheme.spacing.medium)
+          .padding(
+            horizontal = MaterialTheme.spacing.medium,
+            vertical = MaterialTheme.spacing.small,
+          )
           .verticalScroll(rememberScrollState()),
       verticalArrangement = Arrangement.spacedBy(MaterialTheme.spacing.smaller),
     ) {
       Row(
         modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.SpaceBetween,
+        horizontalArrangement = Arrangement.spacedBy(MaterialTheme.spacing.small),
         verticalAlignment = Alignment.CenterVertically,
       ) {
         Text(
           text = stringResource(id = R.string.player_sheets_more_title),
           style = MaterialTheme.typography.headlineMedium,
+          maxLines = 1,
         )
         Row(
+          modifier =
+            Modifier
+              .weight(1f)
+              .horizontalScroll(rememberScrollState()),
+          horizontalArrangement = Arrangement.End,
           verticalAlignment = Alignment.CenterVertically,
         ) {
           var isSleepTimerDialogShown by remember { mutableStateOf(false) }
@@ -134,6 +144,7 @@ fun MoreSheet(
                         DateUtils.formatElapsedTime(remainingTime.toLong()),
                       )
                     },
+                  maxLines = 1,
                 )
               }
               if (isSleepTimerDialogShown) {
@@ -156,7 +167,10 @@ fun MoreSheet(
                   contentDescription = stringResource(id = R.string.btn_label_equalizer),
                 )
                 if (showActionLabels) {
-                  Text(text = stringResource(id = R.string.btn_label_equalizer))
+                  Text(
+                    text = stringResource(id = R.string.btn_label_equalizer),
+                    maxLines = 1,
+                  )
                 }
               }
             }
@@ -171,7 +185,10 @@ fun MoreSheet(
                 contentDescription = stringResource(id = R.string.player_sheets_filters_title),
               )
               if (showActionLabels) {
-                Text(text = stringResource(id = R.string.player_sheets_filters_title))
+                Text(
+                  text = stringResource(id = R.string.player_sheets_filters_title),
+                  maxLines = 1,
+                )
               }
             }
           }
@@ -185,7 +202,12 @@ fun MoreSheet(
                   imageVector = Icons.RoundedFilled.Settings,
                   contentDescription = stringResource(R.string.player_settings_title),
                 )
-                if (showActionLabels) Text(stringResource(R.string.player_settings_title))
+                if (showActionLabels) {
+                  Text(
+                    text = stringResource(R.string.player_settings_title),
+                    maxLines = 1,
+                  )
+                }
               }
             }
           }
@@ -215,6 +237,7 @@ fun MoreSheet(
                     } else {
                       "Scripts (${selectedLuaScripts.size})"
                     },
+                  maxLines = 1,
                   color =
                     if (enableLuaScripts && selectedLuaScripts.isNotEmpty()) {
                       MaterialTheme.colorScheme.primary
